@@ -315,19 +315,50 @@ struct Engine::Impl {
         return type != nullptr && !type->values.empty() ? type->values.front() : std::string();
     }
 
+    // Alterações não salvas do preset editado de [collection], sem as que dizem a que impressora,
+    // processo ou pai ele pertence (o "Transferir" da GUI as deixa no preset novo). O preset de
+    // um projeto aberto ("... (arquivo.3mf)") é um de sistema com as mudanças do projeto, que
+    // também contam: as diferenças são para o pai dele ou, num projeto que não o diz (o do
+    // Creality Print), para o de sistema compatível de mesmo nome antes do "@".
+    static DynamicPrintConfig edits(const PresetCollection &collection)
+    {
+        const Preset &selected  = collection.get_selected_preset();
+        const Preset *reference = &selected;
+        if (selected.is_project_embedded || selected.is_external) {
+            if (const Preset *parent = collection.get_selected_preset_parent(); parent != nullptr && parent->name != selected.name)
+                reference = parent;
+            else
+                for (const Preset &preset : collection)
+                    if (preset.is_system && preset.is_visible && preset.is_compatible && base_name(preset.name) == base_name(selected.name)) {
+                        reference = &preset;
+                        break;
+                    }
+        }
+        DynamicPrintConfig out;
+        out.apply_only(collection.get_edited_preset().config, PresetCollection::dirty_options(&collection.get_edited_preset(), reference));
+        for (const char *key : {"compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition", "inherits",
+                                "print_settings_id", "filament_settings_id", "printer_settings_id"})
+            out.erase(key);
+        return out;
+    }
+
+    // Põe [edits] no preset editado de [collection], nas opções que ele tem.
+    static void apply_edits(PresetCollection &collection, const DynamicPrintConfig &edits)
+    {
+        DynamicPrintConfig &config = collection.get_edited_preset().config;
+        for (const std::string &key : edits.keys())
+            if (config.has(key))
+                config.set_key_value(key, edits.option(key)->clone());
+    }
+
     Choices choices() const
     {
         Choices                 out;
         const PresetCollection &prints = bundle->prints;
         out.process      = prints.get_selected_preset_name();
         out.layer_height = wanted_layer_height.value_or(prints.get_edited_preset().config.opt_float("layer_height"));
-        out.process_edits.apply_only(prints.get_edited_preset().config, prints.current_dirty_options());
-        const PresetCollection &filaments = bundle->filaments;
-        out.filament_edits.apply_only(filaments.get_edited_preset().config, filaments.current_dirty_options());
-        for (const char *key : {"compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition", "inherits"}) {
-            out.process_edits.erase(key);
-            out.filament_edits.erase(key);
-        }
+        out.process_edits  = edits(prints);
+        out.filament_edits = edits(bundle->filaments);
         out.keep_process = process_chosen || !out.process_edits.empty() ||
                            out.process != bundle->printers.get_selected_preset().config.opt_string("default_print_profile");
         for (const std::string &name : bundle->filament_presets)
@@ -358,10 +389,7 @@ struct Engine::Impl {
             prints.select_preset_by_name(process->name, true);
         if (choices.keep_process)
             wanted_layer_height = choices.layer_height;
-        DynamicPrintConfig &config = prints.get_edited_preset().config;
-        for (const std::string &key : choices.process_edits.keys())
-            if (config.has(key))
-                config.set_key_value(key, choices.process_edits.option(key)->clone());
+        apply_edits(prints, choices.process_edits);
 
         // Cada filamento: o de mesmo nome para a impressora nova, o padrão dela, um genérico ou
         // outro qualquer, sempre do mesmo tipo (PLA, PETG...); sem nenhum, fica o padrão.
@@ -790,13 +818,20 @@ void Engine::select(PresetKind kind, const std::string &name)
     case PresetKind::Filament:
         m->select_filament(name);
         break;
-    case PresetKind::Process:
+    case PresetKind::Process: {
+        // As alterações não salvas (as de um projeto aberto, por exemplo) passam ao processo
+        // novo, como o "Transferir" da GUI; "Descartar" as tira. A altura de camada fica a do
+        // processo escolhido: é ela que a troca costuma buscar.
+        DynamicPrintConfig edits = Impl::edits(collection);
+        edits.erase("layer_height");
         collection.select_preset_by_name(name, true);
+        Impl::apply_edits(collection, edits);
         m->process_chosen = true;
         m->wanted_layer_height.reset();
         // Filamentos podem depender do processo (compatible_prints).
         m->bundle->update_compatible(PresetSelectCompatibleType::Never, PresetSelectCompatibleType::Always);
         break;
+    }
     }
 }
 
@@ -1046,6 +1081,82 @@ const AppPrinter APP_PRINTERS[] = {
      "G91\nG1 Z-1 F600\nG90\nG1 E1.5 F1800\n{endif}"
      "RESTORE_GCODE_STATE NAME=slider_foto",
      nullptr, ";BEFORE_LAYER_CHANGE\n;[layer_z]\nG92 E0\nDEFECT_DETECTION_DETECT", "type1"},
+    // A Bambu não tem RESPOND nem macro, e o relatório do MQTT chega segundos depois (na A1,
+    // com o cabeçote já de volta à peça): quem tira a foto é o kit de time-lapse CyberBrick
+    // (M1004, disparador do celular), na hora em que estaciona. O ESP32 só move o carrinho,
+    // quando o print.layer_num muda (firmware/src/bambu_link.h); por isso o "M73 L" sai da troca
+    // de camada e vem para cá, uma vez por foto. Estaciona e dispara sempre (a impressão sai do
+    // app sem o time-lapse da Bambu); a câmera da própria A1 só com ele ligado. O resto (detecção
+    // de enrosco no bico) é o do pai.
+    {"BambuStudio/BBL.json", "Bambu Lab A1 0.4 nozzle", "Bambu Lab A1 0.4 nozzle (time-lapse slider)",
+     "; Slider de camera: estaciona, dispara o CyberBrick e marca a camada (o ESP32 move o carrinho pelo MQTT)\n"
+     "{if !spiral_mode && print_sequence != \"by object\"}\n"
+     "G92 E0\n"
+     "G1 Z{max_layer_z + 0.4}\n"
+     // Mesa sempre no mesmo Y (o preset "time-brick" do Bambu Studio do usuário), não no
+     // centro da primeira camada: a peça fica no mesmo lugar em todas as fotos do CyberBrick.
+     "G1 X0 Y200 F18000 ; move to safe pos\n"
+     "G1 X-48.2 F3000 ; move to safe pos\n"
+     "M400\n"
+     "M1004 S5 P1  ; external shutter\n"
+     "M73 L{layer_num + 1}\n"
+     "G4 P1500 ; TIMELAPSE_FOTO\n"
+     "M622.1 S1 ; for prev firmware, default turned on\n"
+     "M1002 judge_flag timelapse_record_flag\n"
+     "M622 J1\n"
+     "M971 S11 C11 O0\n"
+     "M623\n"
+     "G92 E0\n"
+     "G1 X0 F18000\n"
+     "\n"
+     "; SKIPPABLE_START\n"
+     "; SKIPTYPE: head_wrap_detect\n"
+     "M622.1 S1\n"
+     "M1002 judge_flag g39_3rd_layer_detect_flag\n"
+     "M622 J1\n"
+     "    ; enable nozzle clog detect at 3rd layer\n"
+     "    {if layer_num == 2}\n"
+     "      M400\n"
+     "      G90\n"
+     "      M83\n"
+     "      M204 S5000\n"
+     "      G0 Z2 F4000\n"
+     "      G0 X261 Y250 F20000\n"
+     "      M400 P200\n"
+     "      G39 S1\n"
+     "      G0 Z2 F4000\n"
+     "    {endif}\n"
+     "\n"
+     "\n"
+     "    M622.1 S1\n"
+     "    M1002 judge_flag g39_detection_flag\n"
+     "    M622 J1\n"
+     "      {if !in_head_wrap_detect_zone}\n"
+     "        M622.1 S0\n"
+     "        M1002 judge_flag g39_mass_exceed_flag\n"
+     "        M622 J1\n"
+     "        {if layer_num > 2}\n"
+     "            G392 S0\n"
+     "            M400\n"
+     "            G90\n"
+     "            M83\n"
+     "            M204 S5000\n"
+     "            G0 Z{max_layer_z + 0.4} F4000\n"
+     "            G39.3 S1\n"
+     "            G0 Z{max_layer_z + 0.4} F4000\n"
+     "            G392 S0\n"
+     "          {endif}\n"
+     "        M623\n"
+     "    {endif}\n"
+     "    M623\n"
+     "M623\n"
+     "; SKIPPABLE_END\n"
+     "{endif}\n",
+     // Sem time-lapse (vaso, objeto por objeto) a camada continua sendo marcada aqui.
+     "; layer num/total_layer_count: {layer_num+1}/[total_layer_count]\n"
+     "; update layer progress\n"
+     "{if spiral_mode || print_sequence == \"by object\"}M73 L{layer_num+1}\n{endif}"
+     "M991 S0 P{layer_num} ;notify layer change"},
 };
 
 // Grava as APP_PRINTERS do fabricante [index] na cópia dele em system_dir (feita por

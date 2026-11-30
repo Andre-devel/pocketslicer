@@ -403,12 +403,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     /**
      * Varre a rede atrás do ESP32 do slider ([PrinterScanner.scanSliders]), no máximo a cada
      * [REDISCOVERY_INTERVAL_MS], como [rediscover] faz com as impressoras: achado um só, em outro
-     * endereço, ele passa a valer. Devolve o endereço novo, ou null se nada mudou (sem endereço
-     * configurado, nenhum ou mais de um achado, ou varredura recente).
+     * endereço (ou sem endereço configurado ainda), ele passa a valer. Devolve o endereço novo, ou
+     * null se nada mudou (nenhum ou mais de um achado, ou varredura recente).
      */
     private suspend fun rediscoverSlider(): String? {
-        val current = _state.value.sliderConfig.espHost.trim()
-        if (current.isEmpty() || !sliderRediscovery.tryLock()) return null
+        if (!sliderRediscovery.tryLock()) return null
         try {
             val now = System.currentTimeMillis()
             if (now - lastSliderRediscovery < REDISCOVERY_INTERVAL_MS) return null
@@ -417,8 +416,9 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             val config = _state.value.sliderConfig
             if (found == config.espHost.trim()) return null
             setSliderConfig(config.copy(espHost = found))
-            Log.i(TAG, "slider moved to $found")
-            _state.update { it.copy(message = UserMessage(app.getString(R.string.slider_moved, found), success = true)) }
+            Log.i(TAG, "slider at $found")
+            val text = if (config.espHost.isBlank()) R.string.slider_found else R.string.slider_moved
+            _state.update { it.copy(message = UserMessage(app.getString(text, found), success = true)) }
             return found
         } finally {
             sliderRediscovery.unlock()
@@ -1616,7 +1616,15 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         val printerHost = printer.hostName ?: return
         if (host.isEmpty() || state.presets[PresetKind.PRINTER]?.isSliderPrinter != true) return
         try {
-            withSliderHost(host) { prepareSlider(it, printerHost) }
+            // Bambu: o ESP32 lê as camadas pelo MQTT, que precisa do serial (a identidade dela,
+            // lida da impressora se ainda não foi) e do código de acesso.
+            val target = if (printer.kind == Kind.BAMBU_LAN) {
+                val serial = printer.identity.firstOrNull() ?: uploader(printer.kind, app.assets).identity(printer).first()
+                SliderPrinter(printerHost, serial, printer.secret.orEmpty())
+            } else {
+                SliderPrinter(printerHost)
+            }
+            withSliderHost(host) { prepareSlider(it, target) }
         } catch (e: SendException) {
             Log.w(TAG, "slider printer $host -> $printerHost: ${app.getString(e.text, *e.args)}", e.cause)
         }

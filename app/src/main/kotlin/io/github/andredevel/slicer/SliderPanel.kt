@@ -227,13 +227,16 @@ private sealed interface EspProbe {
 
 /**
  * Faixa do topo com o estado do ESP32 em [host], consultado a cada 5 s enquanto o painel está
- * aberto; sem resposta, chama [onUnreachable] (que procura o slider na rede).
+ * aberto; sem resposta ou sem endereço, chama [onUnreachable] (que procura o slider na rede).
  */
 @Composable
 private fun SliderEspStatus(host: String, onUnreachable: () -> Unit) {
     val unreachable by rememberUpdatedState(onUnreachable)
     val probe by produceState<EspProbe>(EspProbe.Waiting, host) {
-        if (host.isBlank()) return@produceState
+        if (host.isBlank()) {
+            unreachable()
+            return@produceState
+        }
         while (true) {
             value = try {
                 EspProbe.Ok(fetchSliderStatus(host))

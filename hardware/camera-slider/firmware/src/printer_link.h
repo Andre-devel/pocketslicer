@@ -9,35 +9,26 @@
 // a todos os clientes (notify_gcode_response) e cada uma conta como uma foto.
 #pragma once
 
-#include <Arduino.h>
-#include <functional>
+#include "printer_connection.h"
 
-class PrinterLink {
+class PrinterLink : public PrinterConnection {
  public:
-  using ShotCallback = std::function<void(uint32_t shots)>;
-  // print_stats.state do Klipper: standby, printing, paused, complete, cancelled, error.
-  // [initial]: valor lido ao (re)conectar, não uma mudança vista acontecer.
-  using StateCallback = std::function<void(const String &state, bool initial)>;
-  // print_stats.info.current_layer (1 = primeira) lido ao (re)conectar, depois do estado. Só vem
-  // quando o G-code usa SET_PRINT_STATS_INFO (perfil da Q2); serve para recuperar as camadas
-  // perdidas com a conexão fora.
-  using LayerCallback = std::function<void(int currentLayer)>;
-
   // host vazio = desligado. Pode ser chamado de novo para trocar de impressora.
   void begin(const String &host, uint16_t port, ShotCallback onShot, StateCallback onState, LayerCallback onLayer);
-  void loop();
+  void stop() override;
+  void loop() override;
   // Foto disparada: grava "ack" na macro para a impressora não pausar (slider_cam.cfg, "Pausa
   // sem o slider"). Sem conexão não faz nada; a impressora pausa.
-  void ack();
+  void ack() override;
 
-  const String &host() const { return host_; }
-  bool connected() const { return connected_; }
+  const char *kind() const override { return "moonraker"; }
+  const String &host() const override { return host_; }
+  bool connected() const override { return connected_; }
   // Assinatura aceita (Klipper pronto): fotos pela macro ou por RESPOND.
-  bool subscribed() const { return subscribed_; }
-  // A macro TIMELAPSE_FOTO existe na impressora.
-  bool hasMacro() const { return hasMacro_; }
-  uint32_t shots() const { return shots_; }
-  const String &printState() const { return printState_; }
+  bool subscribed() const override { return subscribed_; }
+  bool hasMacro() const override { return hasMacro_; }
+  uint32_t shots() const override { return shots_; }
+  const String &printState() const override { return printState_; }
 
  private:
   void subscribe();

@@ -270,6 +270,8 @@ fun sliderPlan(state: SlicerUiState, targets: List<SliderTarget>): SliderPlan? {
 data class SliderStatus(
     val ble: Boolean,
     val printerHost: String,
+    /** Serial da Bambu que ele acompanha pelo MQTT; vazio numa Klipper. */
+    val printerSerial: String = "",
     val printerReady: Boolean,
     val planLayers: Int,
     val motorError: String,
@@ -293,6 +295,7 @@ suspend fun fetchSliderStatus(host: String): SliderStatus {
     return SliderStatus(
         ble = json.optBoolean("ble"),
         printerHost = printer?.optString("host").orEmpty(),
+        printerSerial = printer?.optString("serial").orEmpty(),
         printerReady = printer?.optBoolean("subscribed") == true,
         planLayers = json.optJSONObject("plan")?.optInt("layers") ?: 0,
         motorError = json.optJSONObject("motion")?.optString("error").orEmpty(),
@@ -319,14 +322,26 @@ suspend fun moveSlider(host: String, mm: Float, deg: Float, switchRight: Boolean
 }
 
 /**
- * Prepara o ESP32 em [host] para imprimir em [printer]: aponta para ela (GET /impressora, só se
- * ainda não aponta, porque trocar refaz a conexão; é pelo Moonraker dela que ele vê as camadas) e
- * começa o homing se ainda não fez (GET /home), para ele correr junto com o envio e a calibração
- * da impressora em vez de atrasar as primeiras fotos.
+ * Impressora que o ESP32 acompanha: [host] (IP ou nome) e, numa Bambu, o [serial] e o
+ * [accessCode] do MQTT da rede local; sem serial, Klipper pelo Moonraker.
  */
-suspend fun prepareSlider(host: String, printer: String) {
+data class SliderPrinter(val host: String, val serial: String = "", val accessCode: String = "")
+
+/**
+ * Prepara o ESP32 em [host] para imprimir em [printer]: aponta para ela (GET /impressora, só se
+ * ainda não aponta ou, numa Bambu, se a conexão não está pronta, que pode ser o código de acesso
+ * trocado; trocar refaz a conexão, e é por ela que ele vê as camadas) e começa o homing se ainda
+ * não fez (GET /home), para ele correr junto com o envio e a calibração da impressora em vez de
+ * atrasar as primeiras fotos.
+ */
+suspend fun prepareSlider(host: String, printer: SliderPrinter) {
     val status = fetchSliderStatus(host)
-    if (status.printerHost != printer) sliderCommand(host, "/impressora?host=" + android.net.Uri.encode(printer))
+    val bambu = printer.serial.isNotEmpty()
+    if (status.printerHost != printer.host || status.printerSerial != printer.serial || (bambu && !status.printerReady)) {
+        val query = "/impressora?host=" + android.net.Uri.encode(printer.host) +
+            if (bambu) "&serial=" + android.net.Uri.encode(printer.serial) + "&code=" + android.net.Uri.encode(printer.accessCode) else ""
+        sliderCommand(host, query)
+    }
     if (!status.homed && !status.motorBusy) sliderCommand(host, "/home")
 }
 

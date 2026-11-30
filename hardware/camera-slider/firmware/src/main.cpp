@@ -1,11 +1,12 @@
 // Firmware do slider de câmera: dispara a foto no celular como teclado BLE ("volume +"), pela
-// página web, por GET /foto ou quando a macro TIMELAPSE_FOTO da impressora avisa (ver
-// printer_link.h e ../klipper/slider_cam.cfg), e move o carrinho e o pan a cada camada pelo plano
+// página web, por GET /foto ou quando a impressora avisa (macro TIMELAPSE_FOTO do Klipper, ver
+// printer_link.h e ../klipper/slider_cam.cfg; camada pelo MQTT da Bambu, ver bambu_link.h), e move o carrinho e o pan a cada camada pelo plano
 // que o app manda (timelapse.h, motion.h).
 //
 // Pela serial (115200): "f" tira foto, "s" mostra o estado, "h" faz homing, "t"/"e" testam teclas.
 // Pela rede: http://slider-cam.local/ (ou o IP mostrado na serial), GET /foto, GET /status,
-// GET /impressora?host=<IP> (vazio desliga; fica salvo na placa), GET|POST /plano (JSON do
+// GET /impressora?host=<IP>[&serial=<SN>&code=<código>] (com serial = Bambu pelo MQTT, sem =
+// Klipper pelo Moonraker; host vazio desliga; fica salvo na placa), GET|POST /plano (JSON do
 // app; fica salvo na placa), GET /home, GET /mover?x=<mm>&pan=<graus> (faz o homing antes se preciso), GET /parar,
 // GET /pan-zero (posição atual do pan vira 0), GET /retomar?camada=<N> (carrinho volta à camada N
 // do plano e o resto é esticado; para a placa religada no meio da impressão, ver ../retomada.md).
@@ -17,6 +18,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
+#include "bambu_link.h"
 #include "motion.h"
 #include "printer_link.h"
 #include "timelapse.h"
@@ -52,7 +54,10 @@ constexpr uint16_t kMoonrakerPort = 7125;
 BleKeyboard keyboard(kName, "Dimension Lab 3D", 100);
 WebServer server(80);
 Preferences prefs;
-PrinterLink printer;
+PrinterLink moonraker;
+BambuLink bambu;
+// A ligação em uso: Moonraker (Klipper) ou MQTT (Bambu), conforme a impressora salva.
+PrinterConnection *printer = &moonraker;
 Motion motion;
 Timelapse timelapse;
 bool apMode = false;
@@ -73,8 +78,10 @@ button:disabled{background:#555}.row button{width:auto;padding:10px 14px;font-si
 <div id="s">Carregando…</div>
 <button id="b" onclick="foto()">Tirar foto</button>
 <p id="r"></p>
-<h2 style="font-size:1rem">Impressora (Moonraker)</h2>
-<input id="h" placeholder="IP da impressora" style="font-size:1rem;padding:10px;width:60%">
+<h2 style="font-size:1rem">Impressora</h2>
+<p><input id="h" placeholder="IP da impressora" style="font-size:1rem;padding:10px;width:60%"></p>
+<p><input id="n" placeholder="Bambu: serial (vazio = Klipper)" style="font-size:1rem;padding:10px;width:60%"></p>
+<p><input id="c" type="password" placeholder="Bambu: código de acesso" style="font-size:1rem;padding:10px;width:60%"></p>
 <button style="width:auto;padding:10px 16px;font-size:1rem" onclick="salvar()">Salvar</button>
 <h2 style="font-size:1rem">Motores</h2>
 <div id="m"></div>
@@ -93,9 +100,10 @@ async function st(){
       '<br>Rede: '+j.wifi+' ('+j.ip+')<br>Fotos: '+j.photos+'<br>Ligado há '+j.uptime_s+' s'+
       '<br>Impressora: '+(!j.printer.host?'nenhuma':j.printer.host+' — '+
         (!j.printer.connected?'<span class=bad>sem conexão</span>':
-         !j.printer.subscribed?'<span class=bad>conectada, Klipper não está pronto</span>':
-         '<span class=ok>'+(j.printer.macro?'macro TIMELAPSE_FOTO ok':'pronta, fotos pelo RESPOND do G-code')+'</span> (fotos '+j.printer.shots+')'));
+         !j.printer.subscribed?'<span class=bad>'+(j.printer.kind=='bambu'?'conectada, esperando o estado':'conectada, Klipper não está pronto')+'</span>':
+         '<span class=ok>'+(j.printer.kind=='bambu'?'Bambu, fotos pela camada do MQTT':j.printer.macro?'macro TIMELAPSE_FOTO ok':'pronta, fotos pelo RESPOND do G-code')+'</span> (fotos '+j.printer.shots+')'));
     const h=document.getElementById('h');if(document.activeElement!==h)h.value=j.printer.host;
+    const n=document.getElementById('n');if(document.activeElement!==n)n.value=j.printer.serial;
     const m=j.motion;document.getElementById('m').innerHTML=
       'Carrinho: '+(m.homed?m.x.toFixed(1)+' mm':'<span class=bad>sem homing</span>')+(m.homing?' (homing…)':m.busy?' (andando)':'')+
       ' · Pan: '+m.pan.toFixed(1)+'°'+(m.endstop?' · <span class=bad>fim de curso apertado</span>':'')+
@@ -112,7 +120,10 @@ async function foto(){
   b.disabled=false;st();
 }
 async function salvar(){
-  await fetch('/impressora?host='+encodeURIComponent(document.getElementById('h').value.trim()));st();
+  const q=id=>encodeURIComponent(document.getElementById(id).value.trim());
+  const r=await fetch('/impressora?host='+q('h')+'&serial='+q('n')+'&code='+q('c'));
+  if(!r.ok)alert('Endereço, serial ou código inválido');
+  document.getElementById('c').value='';st();
 }
 st();setInterval(st,3000);
 </script></body></html>)HTML";
@@ -134,13 +145,15 @@ String statusJson() {
   json += apMode ? String("rede própria ") + kApSsid : String("conectado a ") + WiFi.SSID();
   json += "\",\"ip\":\"" + ipText() + "\",\"photos\":" + String(photos);
   json += ",\"uptime_s\":" + String(millis() / 1000);
-  json += ",\"printer\":{\"host\":\"" + printer.host() + "\",\"connected\":";
-  json += printer.connected() ? "true" : "false";
+  json += ",\"printer\":{\"kind\":\"" + String(printer->kind()) + "\",\"host\":\"" + printer->host() + "\",\"serial\":\"";
+  json += printer == &bambu ? bambu.serial() : String();
+  json += "\",\"connected\":";
+  json += printer->connected() ? "true" : "false";
   json += ",\"subscribed\":";
-  json += printer.subscribed() ? "true" : "false";
+  json += printer->subscribed() ? "true" : "false";
   json += ",\"macro\":";
-  json += printer.hasMacro() ? "true" : "false";
-  json += ",\"shots\":" + String(printer.shots()) + ",\"state\":\"" + printer.printState() + "\"}";
+  json += printer->hasMacro() ? "true" : "false";
+  json += ",\"shots\":" + String(printer->shots()) + ",\"state\":\"" + printer->printState() + "\"}";
   json += ",\"motion\":{\"homed\":";
   json += motion.homed() ? "true" : "false";
   json += ",\"homing\":";
@@ -170,13 +183,31 @@ bool takePhoto() {
   return true;
 }
 
-// A macro da impressora estacionou o cabeçote e somou "shots": o time-lapse tira a foto e leva o
-// carrinho à próxima camada.
-void startPrinter(const String &host) {
-  printer.begin(
-      host, kMoonrakerPort, [](uint32_t shots) { timelapse.onShot(shots); },
-      [](const String &state, bool initial) { timelapse.onPrintState(state, initial); },
-      [](int layer) { timelapse.resync(layer); });
+// A impressora estacionou o cabeçote (macro, RESPOND ou camada da Bambu): o time-lapse tira a
+// foto e leva o carrinho à próxima camada. Com [serial], Bambu pelo MQTT; sem, Klipper.
+void startPrinter(const String &host, const String &serial, const String &code) {
+  PrinterConnection::ShotCallback onShot = [](uint32_t shots) { timelapse.onShot(shots); };
+  PrinterConnection::StateCallback onState = [](const String &state, bool initial) { timelapse.onPrintState(state, initial); };
+  PrinterConnection::LayerCallback onLayer = [](int layer) { timelapse.resync(layer); };
+  moonraker.stop();
+  bambu.stop();
+  if (serial.length() > 0) {
+    printer = &bambu;
+    bambu.begin(host, serial, code, onShot, onState, onLayer);
+  } else {
+    printer = &moonraker;
+    moonraker.begin(host, kMoonrakerPort, onShot, onState, onLayer);
+  }
+}
+
+// Texto salvo, ou vazio sem aviso de chave inexistente na serial.
+String savedText(const char *key) { return prefs.isKey(key) ? prefs.getString(key) : String(); }
+
+// Só letras, números, '.' e '-': os valores vão para URLs, tópicos do MQTT e o JSON de estado.
+bool plainText(const String &text) {
+  for (char c : text)
+    if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-') return false;
+  return true;
 }
 
 void sendOk(bool ok, const char *error = "") {
@@ -225,19 +256,22 @@ void startServer() {
   });
   server.on("/impressora", HTTP_GET, [] {
     if (server.hasArg("host")) {
-      String host = server.arg("host");
+      String host = server.arg("host"), serial = server.arg("serial"), code = server.arg("code");
       host.trim();
-      // Só IP ou nome simples: o valor vai para a URL do websocket e para o JSON de estado.
-      for (char c : host) {
-        if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-') {
-          server.send(400, "application/json", "{\"ok\":false,\"error\":\"host\"}");
-          return;
-        }
+      serial.trim();
+      code.trim();
+      // Mesma Bambu sem código (página, que não mostra o salvo): fica o código salvo.
+      if (serial.length() > 0 && code.isEmpty() && serial == savedText("serial")) code = savedText("code");
+      if (!plainText(host) || !plainText(serial) || !plainText(code) || (serial.length() > 0 && code.isEmpty())) {
+        server.send(400, "application/json", "{\"ok\":false,\"error\":\"host\"}");
+        return;
       }
       prefs.putString("printer", host);
-      startPrinter(host);
+      prefs.putString("serial", serial);
+      prefs.putString("code", code);
+      startPrinter(host, serial, code);
     }
-    server.send(200, "application/json", "{\"ok\":true,\"host\":\"" + printer.host() + "\"}");
+    server.send(200, "application/json", "{\"ok\":true,\"host\":\"" + printer->host() + "\"}");
   });
   server.on("/plano", [] {
     if (server.method() == HTTP_POST) {
@@ -311,10 +345,15 @@ void setup() {
   prefs.begin("slider", false);
   motion.begin();
   motion.setSwitchRight(prefs.getBool("switchRight", false));
-  // Fotos da impressora: confirmadas para ela não pausar (printer_link.h, ack).
+  // Fotos da impressora: confirmadas para ela não pausar (printer_link.h, ack). Na Bambu quem
+  // tira a foto é o CyberBrick, na hora certa (bambu_link.h); o slider só anda.
   timelapse.begin(motion, [] {
+    if (printer == &bambu) {
+      Serial.println("[foto] pela impressora (CyberBrick)");
+      return true;
+    }
     bool ok = takePhoto();
-    if (ok) printer.ack();
+    if (ok) printer->ack();
     return ok;
   });
   if (prefs.isKey("plan")) {
@@ -322,7 +361,8 @@ void setup() {
     String error;
     if (plan.fromJson(prefs.getString("plan"), error)) timelapse.setPlan(plan);
   }
-  startPrinter(prefs.isKey("printer") ? prefs.getString("printer") : String(PRINTER_HOST));
+  startPrinter(prefs.isKey("printer") ? prefs.getString("printer") : String(PRINTER_HOST), savedText("serial"),
+               savedText("code"));
   keyboard.begin();
   Serial.printf("[ble] anunciando como \"%s\"; pareie no Bluetooth do celular\n", kName);
   Serial.println("[serial] comandos: f = foto, s = estado, h = homing, t = digita \"teste\", e = Enter");
@@ -330,7 +370,7 @@ void setup() {
 
 void loop() {
   server.handleClient();
-  printer.loop();
+  printer->loop();
   timelapse.loop();
   if (moveAfterHoming && (timelapse.nextLayer() >= 0 || !motion.busy())) {
     // Homing que falhou (sem homed) ou impressão que começou: o plano manda, não o pedido.

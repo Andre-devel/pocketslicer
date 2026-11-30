@@ -817,6 +817,34 @@ class SlicerEngineTest {
         assertTrue(moves.take(firstXy).none { " Z" in it })
     }
 
+    // A A1 não avisa o ESP32 pelo G-code: a foto é do CyberBrick (M1004), com o cabeçote
+    // estacionado, e o ESP32 move o carrinho quando lê a camada nova (M73 L) pelo MQTT.
+    @Test
+    fun bambuA1TimelapseSliderPrinter() = runBlocking {
+        val printer = "Bambu Lab A1 0.4 nozzle"
+        engine.loadVendor("BambuStudio/BBL")
+        engine.loadModel(testAsset("cube20.stl"))
+        engine.select(PresetKind.PRINTER, printer)
+        val processes = engine.presets(PresetKind.PROCESS)
+        engine.select(PresetKind.PRINTER, "$printer (time-lapse slider)")
+        assertEquals(processes, engine.presets(PresetKind.PROCESS))
+        val file = File(work, "a1-slider.gcode")
+        engine.slice(file) { _, _ -> }
+        val lines = file.readLines().filterNot { it.startsWith("; ") && " = " in it }
+        val layers = lines.count { it == "; CHANGE_LAYER" }
+        val marks = lines.withIndex().filter { it.value.startsWith("M73 L") }
+        assertTrue("$layers camadas", layers > 10)
+        // Uma foto e uma marca por camada, em ordem, logo depois de estacionar e antes da espera.
+        assertEquals((1..layers).map { "M73 L$it" }, marks.map { it.value })
+        for ((at, _) in marks) {
+            // Entre a ida ao canto e o M400 o fatiador pode pôr o progresso (M73 P).
+            val before = lines.subList(0, at)
+            assertEquals("G1 X-48.2 F3000 ; move to safe pos", before.last { it.startsWith("G1 ") })
+            assertEquals(listOf("M400", "M1004 S5 P1  ; external shutter"), before.takeLast(2))
+            assertEquals("G4 P1500 ; TIMELAPSE_FOTO", lines[at + 1])
+        }
+    }
+
     // A U1 do slider usa a torre da Bambu (a da Prusa não faz o time-lapse suave): com duas cores,
     // as trocas de cabeça continuam as mesmas da U1 normal.
     @Test

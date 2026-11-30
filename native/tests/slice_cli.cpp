@@ -10,6 +10,7 @@
 // Com out terminado em .gcode.3mf, grava também o .gcode.3mf (sem miniatura) e o G-code
 // fica ao lado, sem o ".3mf".
 // O diretório de dados (presets carregados) fica em ./data.
+// Variáveis de ambiente: SLICE_SELECT_PROCESS, SLICE_SCALE e SLICE_PROCESS (ver main()).
 
 #include <cstdio>
 #include <cstdlib>
@@ -81,6 +82,15 @@ int main(int argc, char **argv)
             engine.select(PresetKind::Process, argv[4]);
             engine.select(PresetKind::Filament, argv[5]);
             engine.load_model(argv[6]);
+        }
+        // SLICE_SELECT_PROCESS=nome troca o processo (Engine::select, como o seletor do app) e
+        // mostra as opções alteradas antes e depois.
+        if (const char *process = std::getenv("SLICE_SELECT_PROCESS")) {
+            std::printf("process %s: %s\n", engine.selected(PresetKind::Process).c_str(), engine.values_json(PresetKind::Process).c_str());
+            for (const std::string &p : engine.presets(PresetKind::Process))
+                std::printf("  process: %s\n", p.c_str());
+            engine.select(PresetKind::Process, process);
+            std::printf("process %s: %s\n", engine.selected(PresetKind::Process).c_str(), engine.values_json(PresetKind::Process).c_str());
         }
         // SLICE_SCALE=f multiplica a escala de cada objeto; SLICE_PROCESS="chave=valor;..." muda
         // opções do processo (Engine::set_option, como a tela de parâmetros).
