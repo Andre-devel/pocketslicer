@@ -17,8 +17,13 @@ PrinterLink *active = nullptr;
 
 }  // namespace
 
-void PrinterLink::begin(const String &host, uint16_t port, ShotCallback onShot, StateCallback onState, LayerCallback onLayer) {
+void PrinterLink::stop() {
   if (started_) socket.disconnect();
+  started_ = connected_ = subscribed_ = false;
+}
+
+void PrinterLink::begin(const String &host, uint16_t port, ShotCallback onShot, StateCallback onState, LayerCallback onLayer) {
+  stop();
   host_ = host;
   onShot_ = std::move(onShot);
   onState_ = std::move(onState);

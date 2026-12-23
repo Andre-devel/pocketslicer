@@ -240,7 +240,9 @@ void Timelapse::onShot(uint32_t shots) {
 void Timelapse::shootAndSchedule() {
   takePhoto_();
   nextLayer_++;
-  moveAtMs_ = millis() + plan_.pauseMs;
+  // A câmera do celular demora a capturar depois do disparo: mover antes disso borra a foto.
+  constexpr int kMinPauseMs = 5000;
+  moveAtMs_ = millis() + max(plan_.pauseMs, kMinPauseMs);
   if (moveAtMs_ == 0) moveAtMs_ = 1;
 }
 

@@ -42,7 +42,19 @@ desligada e celular desconectado do Bluetooth. Ao voltar, `RESUME`; o slider con
 ou `http://<IP>:7125` pelo upload de arquivos) e dar `FIRMWARE_RESTART`. **O restart cancela a
 impressão em andamento.**
 
-## Gravar a placa pelo notebook
+## Atualizar pelo Wi-Fi (sem cabo)
+
+Fora de impressões, em `firmware/`:
+
+```
+python -m platformio run && python atualizar.py 192.168.1.55
+```
+
+Esperado: `{"ok":true}` e a placa reinicia (o próximo movimento refaz o homing). Precisa do
+`OTA_PASSWORD` no `include/secrets.h`, o mesmo da gravação que está na placa. Durante a impressão
+a atualização é recusada.
+
+## Gravar a placa pelo USB
 
 1. Atualizar o repositório:
    ```

@@ -1,4 +1,4 @@
-// Motores do slider (carrinho) e do pan (celular): 28BYJ-48 com ULN2003, ver ../motores.md.
+// Motores do slider (carrinho) e do pan (celular): NEMA17 com MKS TMC2209, ver ../motores.md.
 //
 // Carrinho em mm a partir da ponta esquerda do curso, olhando a impressora por trás do slider
 // (0 a kTravelMm, mesmo sentido do X da impressora); só anda depois do homing. Com a chave de fim
@@ -21,7 +21,7 @@ class Motion {
   void home();
   // Leva o carrinho a [mm] e o pan a [deg] (carrinho limitado ao curso). Sem homing, o carrinho fica parado.
   // [approach]: chega em cada eixo vindo deste sentido (+1 ou -1, 0 = tanto faz), para tirar a
-  // folga da redução antes de uma sequência que vai andar nesse sentido.
+  // folga da correia e do eixo antes de uma sequência que vai andar nesse sentido.
   void moveTo(float mm, float deg, int approachSlider = 0, int approachPan = 0);
   void stop();
   void setPanZero();

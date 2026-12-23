@@ -4,46 +4,49 @@
 
 namespace {
 
-// Ligações em ../motores.md. AccelStepper HALF4WIRE recebe IN1, IN3, IN2, IN4.
-// Sentido trocado na montagem: true inverte a ordem das bobinas (IN4, IN2, IN3, IN1), o que faz
-// o motor girar ao contrário sem mexer no resto. Calibrar na primeira montagem: o carrinho
-// precisa sair da chave com X positivo e o pan positivo girar para +X da impressora.
-constexpr bool kSliderReversed = true;
-constexpr bool kPanReversed = false;
-constexpr uint8_t kSliderPins[4] = {16, 17, 18, 19};  // IN1..IN4
-constexpr uint8_t kPanPins[4] = {21, 22, 23, 25};
+// Ligações em ../motores.md: dois MKS TMC2209 em modo STEP/DIR, 1/8 de micropasso, EN comum.
+// Sentido conferido na montagem: com DIR em HIGH o carrinho se afasta da chave; no pan, DIR em HIGH
+// gira no anti-horário, e o pan positivo (para +X da impressora) é horário, por isso o invertido.
+constexpr bool kSliderReversed = false;
+constexpr bool kPanReversed = true;
+constexpr uint8_t kSliderStepPin = 16, kSliderDirPin = 17;
+constexpr uint8_t kPanStepPin = 18, kPanDirPin = 19;
+constexpr uint8_t kEnablePin = 4;  // LOW liga os dois drivers
 constexpr uint8_t kEndstopPin = 27;  // NA da chave; COM no GND (LOW = apertada)
 constexpr uint32_t kDebounceMs = 20;
 
-// Redução real ~63,68:1 em meio-passo: ~4076 por volta. Polia GT2 20 dentes = 40 mm por volta.
-constexpr float kStepsPerRev = 4076;
+// NEMA17 (200 passos) em 1/8. Carrinho: polia GT2 20 dentes = 40 mm por volta. Pan: direto no eixo.
+constexpr float kStepsPerRev = 1600;
 constexpr float kSliderStepsPerMm = kStepsPerRev / 40;
 constexpr float kPanStepsPerDeg = kStepsPerRev / 360;
 
-// Velocidades em meios-passos/s. O 28BYJ-48 em 5 V perde passo acima de ~1000/s; 1500 µs por
-// meio-passo (~667/s) andou firme na bancada.
-constexpr float kSliderMaxSpeed = 700;  // ~6,9 mm/s
-constexpr float kSliderAccel = 350;
-constexpr float kPanMaxSpeed = 600;  // ~53°/s
-constexpr float kPanAccel = 300;
-// Procura na velocidade normal (440 mm em ~1 min); a precisão vem da volta lenta. O 200 de antes
-// era uma tentativa contra os travamentos, que eram do loop() (resolvido com a tarefa própria).
-constexpr float kHomeSeekSpeed = kSliderMaxSpeed;
-constexpr float kHomeSlowSpeed = 120;
-constexpr float kHomeBackoffMm = 2;
+// Velocidades em passos/s (o limite da tarefa dos motores é 1000).
+constexpr float kSliderMaxSpeed = 600;  // 15 mm/s
+constexpr float kSliderAccel = 800;
+constexpr float kPanMaxSpeed = 200;  // 45°/s
+constexpr float kPanAccel = 200;
+constexpr float kHomeSeekSpeed = 400;  // 10 mm/s
+constexpr float kHomeSlowSpeed = 80;   // 2 mm/s
+constexpr float kHomeBackoffMm = 5;
+// Os drivers ficam ligados depois de um movimento (desligar solta o carrinho e o motor pula para o
+// passo inteiro mais próximo, o que aparece no vídeo). Parados por este tempo, desligam.
+constexpr uint32_t kIdleOffMs = 30UL * 60 * 1000;
 // O homing desiste se andar mais que o perfil inteiro sem achar a chave.
 constexpr float kHomeMaxMm = 520;
-// Folga da redução (1 a 2° no eixo): o pré-movimento passa disto antes de chegar.
-constexpr float kSliderBacklashMm = 2;
-constexpr float kPanBacklashDeg = 3;
+// Folga da correia e do eixo: o pré-movimento passa disto antes de chegar.
+constexpr float kSliderBacklashMm = 1;
+constexpr float kPanBacklashDeg = 1;
 
-AccelStepper makeStepper(const uint8_t (&pins)[4], bool reversed) {
-  if (reversed) return AccelStepper(AccelStepper::HALF4WIRE, pins[3], pins[1], pins[2], pins[0], false);
-  return AccelStepper(AccelStepper::HALF4WIRE, pins[0], pins[2], pins[1], pins[3], false);
+AccelStepper slider(AccelStepper::DRIVER, kSliderStepPin, kSliderDirPin, 0, 0, false);
+AccelStepper pan(AccelStepper::DRIVER, kPanStepPin, kPanDirPin, 0, 0, false);
+
+uint32_t lastActiveMs = 0;
+bool driversOn = false;
+
+void setDrivers(bool on) {
+  driversOn = on;
+  digitalWrite(kEnablePin, on ? LOW : HIGH);
 }
-
-AccelStepper slider = makeStepper(kSliderPins, kSliderReversed);
-AccelStepper pan = makeStepper(kPanPins, kPanReversed);
 
 long sliderSteps(float mm) { return lroundf(constrain(mm, 0.0f, Motion::kTravelMm) * kSliderStepsPerMm); }
 long panSteps(float deg) { return lroundf(deg * kPanStepsPerDeg); }
@@ -76,12 +79,17 @@ void Motion::begin() {
   slider.setAcceleration(kSliderAccel);
   pan.setMaxSpeed(kPanMaxSpeed);
   pan.setAcceleration(kPanAccel);
-  // Parado com as bobinas desligadas: o 28BYJ esquenta ligado e a redução segura a posição.
-  slider.disableOutputs();
-  pan.disableOutputs();
+  pinMode(kEnablePin, OUTPUT);
+  setDrivers(false);
+  for (AccelStepper *m : {&slider, &pan}) {
+    m->enableOutputs();  // põe STEP e DIR como saída
+    m->setMinPulseWidth(4);
+  }
+  slider.setPinsInverted(kSliderReversed);
+  pan.setPinsInverted(kPanReversed);
   // Mesmo núcleo do loop() do Arduino, prioridade acima dele: quando o laço espera a rede, os
   // passos continuam. O vTaskDelay(1) devolve o núcleo a cada tique (1 ms), então a velocidade
-  // máxima é 1000 passos/s por motor (acima do que o 28BYJ-48 aguenta).
+  // máxima é 1000 passos/s por motor.
   xTaskCreatePinnedToCore(taskMain, "motores", 4096, this, 2, nullptr, ARDUINO_RUNNING_CORE);
 }
 
@@ -126,8 +134,7 @@ void Motion::home() {
   error_ = "";
   homed_ = false;
   pan.setCurrentPosition(pan.currentPosition());
-  pan.disableOutputs();
-  slider.enableOutputs();
+  setDrivers(true);
   slider.setMaxSpeed(kHomeSeekSpeed);
   if (endstopPressed_) {
     // Já na chave: só recua e faz a volta lenta.
@@ -147,7 +154,6 @@ void Motion::finishHoming() {
   slider.setMaxSpeed(kSliderMaxSpeed);
   homed_ = true;
   phase_ = Phase::Idle;
-  slider.disableOutputs();
   Serial.println("[motor] homing ok (X = 0)");
 }
 
@@ -180,8 +186,7 @@ void Motion::startMove() {
   sliderLeads_ = abs(s - sliderFrom_) / kSliderMaxSpeed >= abs(p - panFrom_) / kPanMaxSpeed;
   slider.setMaxSpeed(kSliderMaxSpeed);
   pan.setMaxSpeed(kPanMaxSpeed);
-  if (slider.distanceToGo() != 0) slider.enableOutputs();
-  if (pan.distanceToGo() != 0) pan.enableOutputs();
+  setDrivers(true);
   phase_ = Phase::Moving;
 }
 
@@ -191,8 +196,6 @@ void Motion::stop() {
   pan.setCurrentPosition(pan.currentPosition());
   if (homingLocked()) slider.setMaxSpeed(kSliderMaxSpeed);
   phase_ = Phase::Idle;
-  slider.disableOutputs();
-  pan.disableOutputs();
 }
 
 void Motion::setPanZero() {
@@ -203,8 +206,15 @@ void Motion::setPanZero() {
 
 void Motion::tick() {
   readEndstop();
+  if (phase_ != Phase::Idle) lastActiveMs = millis();
   switch (phase_) {
     case Phase::Idle:
+      // Solto, o carrinho pode ser empurrado: a posição deixa de valer e o próximo uso refaz o homing.
+      if (driversOn && millis() - lastActiveMs >= kIdleOffMs) {
+        setDrivers(false);
+        homed_ = false;
+        Serial.println("[motor] parado há muito tempo; drivers desligados");
+      }
       return;
     case Phase::HomeSeek:
       if (endstopPressed_) {
@@ -262,8 +272,6 @@ void Motion::tick() {
         return;
       }
       phase_ = Phase::Idle;
-      slider.disableOutputs();
-      pan.disableOutputs();
       return;
     }
   }
