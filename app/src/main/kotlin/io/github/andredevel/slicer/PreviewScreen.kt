@@ -484,6 +484,8 @@ private fun SummaryTiles(state: SlicerUiState, stats: SliceStats) {
 /** Aviso de G-code desatualizado: o que mudou depois de fatiar e "Fatiar de novo". */
 @Composable
 private fun StaleWarning(state: SlicerUiState, viewModel: SlicerViewModel) {
+    // Antes do return: o diálogo fica aberto mesmo que o aviso suma por baixo dele.
+    val reviewSlice = rememberSliceReview(state, viewModel)
     val stale = (state.slice as? SliceState.Done)?.stale ?: return
     Banner(
         Tone.WARNING,
@@ -491,7 +493,7 @@ private fun StaleWarning(state: SlicerUiState, viewModel: SlicerViewModel) {
         Modifier.fillMaxWidth(),
         icon = R.drawable.ic_sync_problem,
         actionLabel = stringResource(R.string.slice_again),
-        onAction = viewModel::slice,
+        onAction = reviewSlice,
     )
 }
 

@@ -64,6 +64,8 @@ interface Uploader {
     suspend fun upload(
         host: PrinterHost, file: File, name: String, start: Boolean, progress: (Float) -> Unit,
         starting: () -> Unit = {}, mapping: List<Slot?>? = null,
+        /** Time-lapse da impressora (só Bambu). */
+        timelapse: Boolean = false,
     )
 
     /**

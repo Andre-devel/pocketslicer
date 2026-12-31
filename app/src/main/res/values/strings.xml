@@ -338,6 +338,7 @@
     <string name="printers_list_show">Show list</string>
     <string name="back">Back</string>
     <string name="back_to_prepare">Back to prepare</string>
+    <string name="send_timelapse">Time-lapse (when starting the print)</string>
     <string name="bambu_send_note">On Bambu Lab printers PocketSlicer only transfers the file over the local network (FTPS). The printer may refuse a remote start; in that case, start it from the printer screen.</string>
     <string name="basic">Basic</string>
     <string name="bundled_profiles">Bundled profiles</string>
@@ -751,4 +752,15 @@
     <string name="slider_layer">Layer</string>
     <string name="play_layers">Play layers</string>
     <string name="pause_layers">Pause layers</string>
+    <string name="slice_review_title">Before slicing</string>
+    <string name="slice_review_nozzle_initial">Nozzle, first layer</string>
+    <string name="slice_review_nozzle">Nozzle, other layers</string>
+    <string name="slice_review_bed_initial">Bed, first layer</string>
+    <string name="slice_review_bed">Bed, other layers</string>
+    <string name="slice_review_first_filament">Filament 1: %1$s</string>
+    <string name="create_filament">Create filament</string>
+    <string name="create_filament_name">Name</string>
+    <string name="create_filament_base">Based on</string>
+    <string name="create_filament_hint">The new profile becomes filament 1 and opens so you can adjust temperatures and the rest. Then save.</string>
+    <string name="create">Create</string>
 </resources>

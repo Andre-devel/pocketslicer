@@ -761,6 +761,11 @@ class SlicerEngineTest {
     }
 
     @Test
+    fun crealityK3TimelapseSliderPrinter() = runBlocking {
+        assertTimelapseSliderPrinter("CrealityPrint/Creality", "Creality K3", bedCenter = 130f)
+    }
+
+    @Test
     fun qidiQ2TimelapseSliderPrinter() = runBlocking {
         assertTimelapseSliderPrinter("QIDIStudio/Q Series", "Q2 0.4 nozzle", bedCenter = 135f)
         // A foto da câmera da própria Q2 (e o estacionamento dela no suave) sai do layer change.
@@ -971,6 +976,39 @@ class SlicerEngineTest {
         val lines = gcode.readLines()
         assertTrue("M117 project start" in lines)
         assertTrue("M117 multicolor" !in lines)
+    }
+
+    // O Creality Print 7 grava filament_self_index com um item só mesmo com vários filamentos;
+    // o Orca recusaria o projeto ("Invalid configuration file").
+    @Test
+    fun opensCrealityPrintProjectWithShortFilamentSelfIndex() = runBlocking<Unit> {
+        engine.loadVendor("CrealityPrint/Creality")
+        engine.select(PresetKind.PRINTER, "Creality K2 0.4 nozzle")
+        engine.loadModel(testAsset("cube20.stl"))
+        engine.addFilament()
+        engine.addFilament()
+        val saved = File(work, "saved.3mf")
+        engine.saveProject(saved, Thumbnail(8, 8, ByteArray(8 * 8 * 4)))
+
+        val project = File(work, "creality-print-7.3mf")
+        java.util.zip.ZipFile(saved).use { zip ->
+            java.util.zip.ZipOutputStream(project.outputStream()).use { out ->
+                for (entry in zip.entries()) {
+                    out.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                    var bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    if (entry.name == "Metadata/project_settings.config") {
+                        val config = org.json.JSONObject(bytes.decodeToString())
+                        config.put("filament_self_index", org.json.JSONArray(listOf("1")))
+                        bytes = config.toString().encodeToByteArray()
+                    }
+                    out.write(bytes)
+                    out.closeEntry()
+                }
+            }
+        }
+        assertEquals("CrealityPrint/Creality", engine.openProject(project))
+        assertEquals(3, engine.filamentPresets().size)
+        engine.slice(File(work, "project.gcode")) { _, _ -> }
     }
 
     @Test

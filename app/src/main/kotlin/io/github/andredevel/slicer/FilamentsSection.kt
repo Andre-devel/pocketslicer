@@ -53,6 +53,7 @@ fun FilamentsSection(state: SlicerUiState, viewModel: SlicerViewModel, enabled: 
     var coloring by remember { mutableStateOf<Int?>(null) }
     var removing by remember { mutableStateOf<Int?>(null) }
     var flushing by remember { mutableStateOf(false) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     // Recolhida, a seção mostra só as cores; tocar no título ou nelas abre a lista.
     var expanded by rememberSaveable { mutableStateOf(false) }
     val count = state.filaments.size
@@ -97,6 +98,11 @@ fun FilamentsSection(state: SlicerUiState, viewModel: SlicerViewModel, enabled: 
         }
     }
 
+    AppButton(
+        stringResource(R.string.create_filament), { creating = true }, Modifier.fillMaxWidth(),
+        style = ButtonStyle.TEXT, icon = R.drawable.ic_add, enabled = enabled && state.filaments.isNotEmpty(),
+    )
+
     if (count > 1) {
         AppButton(
             stringResource(R.string.flush_volumes), { flushing = true }, Modifier.fillMaxWidth(),
@@ -104,6 +110,12 @@ fun FilamentsSection(state: SlicerUiState, viewModel: SlicerViewModel, enabled: 
         )
     }
 
+    if (creating) {
+        CreateFilamentDialog(state, { creating = false }) { name, base ->
+            creating = false
+            viewModel.createFilament(name, base) { openParameters(PresetKind.FILAMENT) }
+        }
+    }
     if (flushing) FlushDialog(state, viewModel) { flushing = false }
     coloring?.let { i ->
         ColorDialog(
@@ -126,6 +138,31 @@ fun FilamentsSection(state: SlicerUiState, viewModel: SlicerViewModel, enabled: 
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+}
+
+/** Nome do filamento novo e o perfil de que ele parte. */
+@Composable
+private fun CreateFilamentDialog(state: SlicerUiState, onDismiss: () -> Unit, onCreate: (name: String, base: String) -> Unit) {
+    val options = state.presets[PresetKind.FILAMENT]?.options.orEmpty()
+    var name by rememberSaveable { mutableStateOf("") }
+    var base by rememberSaveable { mutableStateOf(state.filaments.first()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.create_filament)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FormField(name, { name = it }, stringResource(R.string.create_filament_name), isError = name.trim() in options)
+                SelectField(base, options, { base = it }, Modifier.fillMaxWidth(), label = stringResource(R.string.create_filament_base))
+                Text(stringResource(R.string.create_filament_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onCreate(name, base) }, enabled = name.isNotBlank() && name.trim() !in options) {
+                Text(stringResource(R.string.create))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /**

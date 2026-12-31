@@ -179,7 +179,7 @@ object MoonrakerUploader : Uploader {
 
     override suspend fun upload(
         host: PrinterHost, file: File, name: String, start: Boolean, progress: (Float) -> Unit,
-        starting: () -> Unit, mapping: List<Slot?>?,
+        starting: () -> Unit, mapping: List<Slot?>?, timelapse: Boolean,
     ) {
         val api = api(host)
         if (start) checkIdle(api, host)

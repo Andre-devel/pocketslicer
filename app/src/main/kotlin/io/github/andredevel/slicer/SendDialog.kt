@@ -95,6 +95,8 @@ fun SendDialog(
     val preselectedId = remember { selectedId }
     LaunchedEffect(Unit) { if (preselectedId != null) preselected.bringIntoView() }
     var confirmPrint by remember { mutableStateOf(false) }
+    // Time-lapse da Bambu: já marcado no perfil time-brick, que só fotografa com ele ligado.
+    var timelapse by remember { mutableStateOf(preset?.contains("time-brick") == true) }
     val close = {
         viewModel.cancelSend()
         viewModel.clearSendState()
@@ -115,7 +117,7 @@ fun SendDialog(
         }
         ConfirmPrint(selected, state, viewModel, { confirmPrint = false }, recolor, reorder) { mapping ->
             confirmPrint = false
-            viewModel.sendGcode(selected, start = true, mapping = mapping)
+            viewModel.sendGcode(selected, start = true, mapping = mapping, timelapse = timelapse)
         }
         return
     }
@@ -174,6 +176,7 @@ fun SendDialog(
                     }
                     if (selected?.kind == Kind.BAMBU_LAN) {
                         Banner(Tone.INFO, stringResource(R.string.bambu_send_note), Modifier.fillMaxWidth())
+                        CheckRow(stringResource(R.string.send_timelapse), timelapse) { timelapse = it }
                     }
                     SendStatus(state.send)
                 }

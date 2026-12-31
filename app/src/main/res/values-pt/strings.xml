@@ -336,6 +336,7 @@
     <string name="printers_list_show">Mostrar a lista</string>
     <string name="back">Voltar</string>
     <string name="back_to_prepare">Voltar a preparar</string>
+    <string name="send_timelapse">Time-lapse (ao iniciar a impressão)</string>
     <string name="bambu_send_note">Em impressoras Bambu Lab o PocketSlicer só transfere o arquivo pela rede local (FTPS). A impressora pode recusar o início remoto; nesse caso, inicie pela tela da impressora.</string>
     <string name="basic">Básico</string>
     <string name="bundled_profiles">Perfis embutidos</string>
@@ -748,4 +749,15 @@
     <string name="slider_layer">Camada</string>
     <string name="play_layers">Reproduzir camadas</string>
     <string name="pause_layers">Pausar camadas</string>
+    <string name="slice_review_title">Antes de fatiar</string>
+    <string name="slice_review_nozzle_initial">Bico, 1ª camada</string>
+    <string name="slice_review_nozzle">Bico, demais camadas</string>
+    <string name="slice_review_bed_initial">Mesa, 1ª camada</string>
+    <string name="slice_review_bed">Mesa, demais camadas</string>
+    <string name="slice_review_first_filament">Filamento 1: %1$s</string>
+    <string name="create_filament">Criar filamento</string>
+    <string name="create_filament_name">Nome</string>
+    <string name="create_filament_base">Baseado em</string>
+    <string name="create_filament_hint">O novo perfil vira o filamento 1 e abre para você ajustar temperaturas e o resto. Depois, salve.</string>
+    <string name="create">Criar</string>
 </resources>

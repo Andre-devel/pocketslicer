@@ -1019,6 +1019,10 @@ const AppPrinter APP_PRINTERS[] = {
     {"CrealityPrint/Creality.json", "Creality K2 0.4 nozzle", "Creality K2 0.4 nozzle (time-lapse slider)",
      "; Slider de camera: requer slider_cam.cfg na impressora. WAIT = ms parado para a foto\n"
      "{if timelapse_type == 1}TIMELAPSE_FOTO MODE=SMOOTH WAIT=1500{else}TIMELAPSE_FOTO WAIT=1500{endif}"},
+    // A K3 estaciona na posição segura do CFS dela (klipper/slider_cam_k3.cfg).
+    {"CrealityPrint/Creality.json", "Creality K3", "Creality K3 (time-lapse slider)",
+     "; Slider de camera: requer slider_cam_k3.cfg na impressora. WAIT = ms parado para a foto\n"
+     "{if timelapse_type == 1}TIMELAPSE_FOTO MODE=SMOOTH WAIT=1500{else}TIMELAPSE_FOTO WAIT=1500{endif}"},
     // O layer change G-code da Q2 já faz o time-lapse da câmera dela (TIMELAPSE_TAKE_FRAME; no
     // suave, ainda estaciona e limpa o bico): fica só o resto, para não estacionar duas vezes.
     {"QIDIStudio/Q Series.json", "Q2 0.4 nozzle", "Q2 0.4 nozzle (time-lapse slider)",
@@ -1046,6 +1050,73 @@ const AppPrinter APP_PRINTERS[] = {
      "G91\nG1 Z-1 F600\nG90\nG1 E1.5 F1800\n{endif}"
      "RESTORE_GCODE_STATE NAME=slider_foto",
      nullptr, ";BEFORE_LAYER_CHANGE\n;[layer_z]\nG92 E0\nDEFECT_DETECTION_DETECT", "type1"},
+    // Cópia do preset "time-brick" do Bambu Studio: estaciona em X-48.2 Y200 e dispara o
+    // CyberBrick (M1004) a cada camada, com o time-lapse ligado na impressora. O "M73 L" da
+    // troca de camada do pai é o que o slider acompanha pelo MQTT.
+    {"BambuStudio/BBL.json", "Bambu Lab A1 0.4 nozzle", "Bambu Lab A1 0.4 nozzle - time-brick",
+     R"GC(;===================== date: 20250206 =====================
+{if !spiral_mode && print_sequence != "by object"}
+; don't support timelapse gcode in spiral_mode and by object sequence for I3 structure printer
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+M622.1 S1 ; for prev firmware, default turned on
+M1002 judge_flag timelapse_record_flag
+M622 J1
+G92 E0
+G1 Z{max_layer_z + 0.4}
+G1 X0 Y200 F18000 ; move to safe pos
+G1 X-48.2 F3000 ; move to safe pos
+M400
+M1004 S5 P1  ; external shutter
+M400 P300
+M971 S11 C11 O0
+G92 E0
+G1 X0 F18000
+M623
+
+; SKIPTYPE: head_wrap_detect
+M622.1 S1
+M1002 judge_flag g39_3rd_layer_detect_flag
+M622 J1
+    ; enable nozzle clog detect at 3rd layer
+    {if layer_num == 2}
+      M400
+      G90
+      M83
+      M204 S5000
+      G0 Z2 F4000
+      G0 X261 Y250 F20000
+      M400 P200
+      G39 S1
+      G0 Z2 F4000
+    {endif}
+
+
+    M622.1 S1
+    M1002 judge_flag g39_detection_flag
+    M622 J1
+      {if !in_head_wrap_detect_zone}
+        M622.1 S0
+        M1002 judge_flag g39_mass_exceed_flag
+        M622 J1
+        {if layer_num > 2}
+            G392 S0
+            M400
+            G90
+            M83
+            M204 S5000
+            G0 Z{max_layer_z + 0.4} F4000
+            G39.3 S1
+            G0 Z{max_layer_z + 0.4} F4000
+            G392 S0
+          {endif}
+        M623
+    {endif}
+    M623
+M623
+; SKIPPABLE_END
+{endif}
+)GC"},
 };
 
 // Grava as APP_PRINTERS do fabricante [index] na cópia dele em system_dir (feita por
@@ -1417,6 +1488,16 @@ std::string Engine::open_project(const std::string &path)
         if (const ConfigOption *opt = config.option(key);
             opt != nullptr && !opt->is_scalar() && static_cast<const ConfigOptionVectorBase *>(opt)->size() == 0)
             config.erase(key);
+    // O Creality Print 7 grava filament_self_index com um item só ("1") qualquer que seja o
+    // número de filamentos, e load_config_file_config() recusa o projeto ("Invalid
+    // configuration file") quando o tamanho não bate com o de filament_extruder_variant.
+    // Sem a opção, o Orca numera os filamentos de 1 a N, como num 3MF antigo.
+    {
+        const auto *self_index = config.option<ConfigOptionInts>("filament_self_index");
+        const auto *colours    = config.option<ConfigOptionStrings>("filament_colour");
+        if (self_index != nullptr && colours != nullptr && self_index->size() != colours->size())
+            config.erase("filament_self_index");
+    }
     // O G-code personalizado de um projeto do Creality Print ou do QIDI Studio usa as mesmas
     // variáveis que rename_legacy_variables() troca nos perfis desses fatiadores.
     for (const std::string &key : config.keys())

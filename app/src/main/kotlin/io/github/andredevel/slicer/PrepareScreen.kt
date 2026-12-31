@@ -191,7 +191,8 @@ internal fun rememberNotificationPermission(): () -> Unit {
  */
 @Composable
 fun SliceButton(state: SlicerUiState, viewModel: SlicerViewModel, modifier: Modifier = Modifier) {
-    val requestNotifications = rememberNotificationPermission()
+    // Fora do when: o diálogo fica aberto mesmo que o botão mude por baixo dele.
+    val reviewSlice = rememberSliceReview(state, viewModel)
     val slice = state.slice
     when {
         slice is SliceState.Running -> AppButton(
@@ -204,7 +205,7 @@ fun SliceButton(state: SlicerUiState, viewModel: SlicerViewModel, modifier: Modi
         )
         // Sem G-code ou com ele desatualizado.
         else -> AppButton(
-            stringResource(R.string.slice_plate, state.plateNumber), { requestNotifications(); viewModel.slice() }, modifier,
+            stringResource(R.string.slice_plate, state.plateNumber), reviewSlice, modifier,
             icon = R.drawable.ic_bolt, enabled = state.canSlice,
         )
     }

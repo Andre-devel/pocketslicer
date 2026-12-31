@@ -314,6 +314,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      */
     var thumbnails: (suspend (width: Int, height: Int) -> Thumbnail?)? = null
     private var sliceJob: Job? = null
+    private var pendingEdit: Job? = null
     private var retryAction: (() -> Unit)? = null
 
     /** Mesa de antes do último "Abrir com", para [undoOpen]. */
@@ -549,16 +550,30 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** [value] no formato do Orca; erros de valor aparecem como mensagem. */
-    fun setOption(kind: PresetKind, key: String, value: String) = launchEngine(null) { engine ->
-        try {
-            engine.setOption(kind, key, value)
-            markChanged(StaleReason(optionLabel(kind, key)))
-        } finally {
-            // Também no erro: o campo volta a mostrar o valor em vigor.
-            refreshPresets(engine)
+    fun setOption(kind: PresetKind, key: String, value: String) {
+        pendingEdit = launchEngine(null) { engine ->
+            try {
+                engine.setOption(kind, key, value)
+                markChanged(StaleReason(optionLabel(kind, key)))
+            } finally {
+                // Também no erro: o campo volta a mostrar o valor em vigor.
+                refreshPresets(engine)
+            }
+            // Mesa e volume vêm da impressora; a torre de purga, do processo.
+            refreshScene(engine)
         }
-        // Mesa e volume vêm da impressora; a torre de purga, do processo.
-        refreshScene(engine)
+    }
+
+    /**
+     * Fatia depois da opção que ainda está sendo aplicada (o campo confirmado pelo próprio botão
+     * de fatiar); se ela for recusada, fica o erro e não fatia com o valor antigo.
+     */
+    fun sliceAfterEdits() {
+        val edit = pendingEdit?.takeIf { it.isActive } ?: return slice()
+        viewModelScope.launch {
+            edit.join()
+            if (_state.value.message?.success != false) slice()
+        }
     }
 
     fun discardChanges(kind: PresetKind) = launchEngine(null) { engine ->
@@ -571,6 +586,20 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     fun savePreset(kind: PresetKind, name: String) = launchEngine(null) { engine ->
         engine.savePreset(kind, name.trim())
         refreshPresets(engine)
+    }
+
+    /**
+     * Filamento novo do usuário [name], copiado de [base] e posto como filamento 1; [onCreated]
+     * abre os parâmetros dele para ajuste.
+     */
+    fun createFilament(name: String, base: String, onCreated: () -> Unit) = launchEngine(null) { engine ->
+        // Com a base já em edição não reseleciona: as alterações dela vão para o perfil novo.
+        if (engine.selected(PresetKind.FILAMENT) != base) engine.select(PresetKind.FILAMENT, base)
+        engine.savePreset(PresetKind.FILAMENT, name.trim())
+        markChanged(StaleReason(name.trim()))
+        refreshPresets(engine)
+        refreshScene(engine)
+        onCreated()
     }
 
     fun deletePreset(kind: PresetKind, name: String) = launchEngine(null) { engine ->
@@ -1544,7 +1573,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      * Envia o G-code fatiado para [host]; com [start], também inicia a impressão, com a posição
      * da impressora de cada filamento do projeto em [mapping] (Uploader.upload).
      */
-    fun sendGcode(host: PrinterHost, start: Boolean = false, mapping: List<Slot?>? = null) = runSend(R.string.send_connecting) {
+    fun sendGcode(host: PrinterHost, start: Boolean = false, mapping: List<Slot?>? = null, timelapse: Boolean = false) = runSend(R.string.send_connecting) {
         val file = printFile(engine.await())
         val all = if (start) listOf(SendStep.CONNECT, SendStep.UPLOAD, SendStep.START) else listOf(SendStep.CONNECT, SendStep.UPLOAD)
         var steps = SendSteps(all, SendStep.CONNECT, 0, file.length())
@@ -1572,6 +1601,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 _state.update { it.copy(send = SendState.Working(R.string.send_starting, steps = steps)) }
             },
             mapping = mapping,
+            timelapse = timelapse,
         )
         if (steps.current == SendStep.CONNECT) advance(SendStep.UPLOAD) // arquivo vazio: sem progresso
         while (steps.current != null) advance(all.getOrNull(all.indexOf(steps.current) + 1))
@@ -1616,7 +1646,15 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         val printerHost = printer.hostName ?: return
         if (host.isEmpty() || state.presets[PresetKind.PRINTER]?.isSliderPrinter != true) return
         try {
-            withSliderHost(host) { prepareSlider(it, printerHost) }
+            // Bambu: o ESP32 lê as camadas pelo MQTT, que precisa do serial (lido da impressora se
+            // ainda não foi) e do código de acesso.
+            val target = if (printer.kind == Kind.BAMBU_LAN) {
+                val serial = printer.identity.firstOrNull() ?: uploader(printer.kind, app.assets).identity(printer).first()
+                SliderPrinter(printerHost, serial, printer.secret.orEmpty())
+            } else {
+                SliderPrinter(printerHost)
+            }
+            withSliderHost(host) { prepareSlider(it, target) }
         } catch (e: SendException) {
             Log.w(TAG, "slider printer $host -> $printerHost: ${app.getString(e.text, *e.args)}", e.cause)
         }
@@ -1712,6 +1750,10 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             PresetChoice(engine.presets(it), engine.selected(it), engine.userPresets(it).toSet(), engine.values(it))
         }
         val filaments = engine.filamentPresets()
+        val shortlisted = presets.mapValues { (kind, choice) ->
+            if (kind != PresetKind.FILAMENT) choice
+            else choice.copy(options = shortlistFilaments(choice.options, choice.user + filaments + listOfNotNull(choice.selected)))
+        }
         // Perfis em uso, para abrir com eles da próxima vez.
         val vendor = _state.value.vendors.selected
         val printer = presets[PresetKind.PRINTER]?.selected
@@ -1727,7 +1769,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         val bedTypes = engine.bedTypes()
         _state.update {
             it.copy(
-                presets = presets, filaments = filaments, filamentTypes = filamentTypes, filamentLimits = limits, flushVolumes = flush, flushMultipliers = multipliers,
+                presets = shortlisted, filaments = filaments, filamentTypes = filamentTypes, filamentLimits = limits, flushVolumes = flush, flushMultipliers = multipliers,
                 bedTypes = bedTypes,
             )
         }

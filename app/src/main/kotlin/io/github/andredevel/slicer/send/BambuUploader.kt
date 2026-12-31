@@ -49,7 +49,7 @@ class BambuUploader(private val assets: AssetManager) : Uploader {
 
     override suspend fun upload(
         host: PrinterHost, file: File, name: String, start: Boolean, progress: (Float) -> Unit,
-        starting: () -> Unit, mapping: List<Slot?>?,
+        starting: () -> Unit, mapping: List<Slot?>?, timelapse: Boolean,
     ) {
         val tray = if (start) idleTray(host) else null
         session(host) { control ->
@@ -74,7 +74,7 @@ class BambuUploader(private val assets: AssetManager) : Uploader {
         if (tray != null) {
             starting()
             val (v0, v2) = if (mapping != null) amsMapping(mapping) else trayMapping(tray)
-            startPrint(host, ftpName(name), v0, v2)
+            startPrint(host, ftpName(name), v0, v2, timelapse)
         }
     }
 
@@ -190,7 +190,7 @@ class BambuUploader(private val assets: AssetManager) : Uploader {
      * `project_file` como o Bambu Studio na rede local (A1/P1: arquivo em file:///sdcard/), com
      * `ams_mapping` e `ams_mapping2` de [amsMapping] ou [trayMapping].
      */
-    private suspend fun startPrint(host: PrinterHost, name: String, v0: JSONArray, v2: JSONArray) = mqtt(host) { mqtt ->
+    private suspend fun startPrint(host: PrinterHost, name: String, v0: JSONArray, v2: JSONArray, timelapse: Boolean = false) = mqtt(host) { mqtt ->
         val ams = (0 until v0.length()).any { v0.getInt(it) >= 0 }
         val command = JSONObject()
             .put("sequence_id", "0")
@@ -205,7 +205,7 @@ class BambuUploader(private val assets: AssetManager) : Uploader {
             .put("flow_cali", false)
             .put("vibration_cali", true)
             .put("layer_inspect", false)
-            .put("timelapse", false)
+            .put("timelapse", timelapse)
             .put("use_ams", ams)
             .put("ams_mapping", v0)
             .put("ams_mapping2", v2)
