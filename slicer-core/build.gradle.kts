@@ -14,7 +14,9 @@ android {
 
         ndk {
             // x86_64 só para o emulador; o app publicado é arm64-v8a.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // -Pslicer.abi=arm64-v8a compila uma só. Não usar android.injected.build.abi no
+            // release: ele marca o APK como testOnly, que o Android não instala.
+            abiFilters += (findProperty("slicer.abi") as String?)?.let(::listOf) ?: listOf("arm64-v8a", "x86_64")
         }
         externalNativeBuild {
             cmake {

@@ -45,7 +45,7 @@ APK de release (só `arm64-v8a`), assinado com a chave criada uma vez por
 publicar atualizações):
 
 ```bash
-./gradlew :app:assembleRelease                        # app/build/outputs/apk/release/
+./gradlew :app:assembleRelease -Pslicer.abi=arm64-v8a # app/build/outputs/apk/release/
 ```
 
 O app se atualiza pelo GitHub Releases (Configurações → Atualizações): ao abrir, procura a

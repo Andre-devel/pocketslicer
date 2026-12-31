@@ -44,8 +44,11 @@ val zipOrcaResources = tasks.register<Zip>("zipOrcaResources") {
     isReproducibleFileOrder = true
 }
 
+// Pasta estática mais dependência do preBuild: com addGeneratedSourceDirectory(task Zip) o AGP 9.4
+// não roda a tarefa e o APK sai sem os perfis.
 androidComponents {
     onVariants { variant ->
-        variant.sources.assets?.addGeneratedSourceDirectory(zipOrcaResources, Zip::getDestinationDirectory)
+        variant.sources.assets?.addStaticSourceDirectory(layout.buildDirectory.dir("generated/orcaResources").get().asFile.path)
     }
 }
+tasks.named("preBuild") { dependsOn(zipOrcaResources) }
