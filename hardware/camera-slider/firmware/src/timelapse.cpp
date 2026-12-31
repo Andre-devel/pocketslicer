@@ -132,6 +132,7 @@ void Timelapse::onPrintState(const String &state, bool initial) {
     positioning_ = false;
     moveAtMs_ = 0;
     photoPending_ = false;
+    motion_->release();
     Serial.printf("[time-lapse] impressão terminou (%s)\n", state.c_str());
   }
 }

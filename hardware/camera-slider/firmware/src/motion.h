@@ -24,6 +24,8 @@ class Motion {
   // folga da correia e do eixo antes de uma sequência que vai andar nesse sentido.
   void moveTo(float mm, float deg, int approachSlider = 0, int approachPan = 0);
   void stop();
+  // Fim da impressão: desliga os drivers assim que parar (sem homing até o próximo uso).
+  void release();
   void setPanZero();
   // Chave de fim de curso na ponta direita: o zero dos passos fica em kTravelMm.
   void setSwitchRight(bool right);

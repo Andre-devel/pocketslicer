@@ -42,6 +42,7 @@ AccelStepper pan(AccelStepper::DRIVER, kPanStepPin, kPanDirPin, 0, 0, false);
 
 uint32_t lastActiveMs = 0;
 bool driversOn = false;
+bool releaseRequested = false;
 
 void setDrivers(bool on) {
   driversOn = on;
@@ -134,6 +135,7 @@ void Motion::home() {
   error_ = "";
   homed_ = false;
   pan.setCurrentPosition(pan.currentPosition());
+  releaseRequested = false;
   setDrivers(true);
   slider.setMaxSpeed(kHomeSeekSpeed);
   if (endstopPressed_) {
@@ -186,8 +188,14 @@ void Motion::startMove() {
   sliderLeads_ = abs(s - sliderFrom_) / kSliderMaxSpeed >= abs(p - panFrom_) / kPanMaxSpeed;
   slider.setMaxSpeed(kSliderMaxSpeed);
   pan.setMaxSpeed(kPanMaxSpeed);
+  releaseRequested = false;
   setDrivers(true);
   phase_ = Phase::Moving;
+}
+
+void Motion::release() {
+  Guard g;
+  releaseRequested = true;
 }
 
 void Motion::stop() {
@@ -210,10 +218,11 @@ void Motion::tick() {
   switch (phase_) {
     case Phase::Idle:
       // Solto, o carrinho pode ser empurrado: a posição deixa de valer e o próximo uso refaz o homing.
-      if (driversOn && millis() - lastActiveMs >= kIdleOffMs) {
+      if (driversOn && (releaseRequested || millis() - lastActiveMs >= kIdleOffMs)) {
         setDrivers(false);
         homed_ = false;
-        Serial.println("[motor] parado há muito tempo; drivers desligados");
+        releaseRequested = false;
+        Serial.println("[motor] drivers desligados");
       }
       return;
     case Phase::HomeSeek:
